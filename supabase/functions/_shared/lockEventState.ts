@@ -1,22 +1,29 @@
 /**
  * Lock-event state machine for self-pickup rentals.
  * Clock priority is iglooKey webhook, then GPS, then a keypad PIN.
- * - An iglooKey unlock at/after booking start marks the rental out. GPS does not
- *   block it. A later GPS exit keeps that time.
+ * - An iglooKey unlock from 30 minutes before the scheduled start (when the key
+ *   turns on) marks the rental out and sends the started confirmation. GPS does
+ *   not block it. A later GPS exit keeps that time.
  * - An iglooKey unlock inside the return window marks the rental returned when
  *   GPS says the trailer is in the yard or GPS has no fresh fix. If GPS says it
  *   is still outside, the unlock time is saved until the trailer comes back.
  * - A keypad PIN sets the clock only when the tracker is quiet and no stronger
  *   signal has already written it.
  * - A close is a return only inside the return window: from two hours before the
- *   due time onward. Pickup-time lock fiddling is outside that window.
+ *   due time onward, including the hour after the due time. Pickup-time lock
+ *   fiddling before the pickup grace is outside that window.
  * - After the due time, the sweep reconciles any close the live path missed.
  *   Late fees and stolen flags wait until that pass has run.
  */
 
 import { gpsOwnsLockClock, gpsYardSide } from "./gpsClock.ts";
 import { ensureUnitAssignment, releaseUnitAssignment, unitIdForLock } from "./unitAssignment.ts";
-import { BOOKING_WINDOW_COLUMNS, getBookingWindow, RETURN_GRACE_MS } from "./pinTiming.ts";
+import {
+  BOOKING_WINDOW_COLUMNS,
+  getBookingWindow,
+  PIN_EARLY_ACTIVATION_MS,
+  RETURN_GRACE_MS,
+} from "./pinTiming.ts";
 import { isDeliveryBooking } from "./deliveryBooking.ts";
 import {
   bookingHasBridgeReturnPending,
@@ -127,10 +134,28 @@ export function returnPollMinMs(nowMs: number, endMs: number): number | null {
 }
 
 /**
+ * An unlock counts as pickup from the quiet early-activation grace (30 minutes
+ * before the scheduled start, when the IglooKey / PIN turns on) onward. Late
+ * unlocks after the scheduled start still count. Earlier than that grace is
+ * ignored for the rental clock.
+ */
+export function unlockCountsAsPickup(
+  unlockMs: number,
+  startMs: number,
+  activationMs?: number | null,
+): boolean {
+  if (!Number.isFinite(unlockMs) || !Number.isFinite(startMs)) return false;
+  const openMs = Number.isFinite(activationMs as number)
+    ? Number(activationMs)
+    : startMs - PIN_EARLY_ACTIVATION_MS;
+  return unlockMs >= openMs;
+}
+
+/**
  * A close counts as a return only inside the return window, and only after the
  * rental has started. The window opens two hours before the due time and stays
- * open afterward, so a 9:36 PM automatic lock is a return and a 3:32 PM pickup
- * close is not.
+ * open afterward (including the one-hour return grace), so a 9:36 PM automatic
+ * lock is a return and a 3:32 PM pickup close is not.
  */
 export function closeCountsAsReturn(
   lockMs: number,
@@ -455,7 +480,7 @@ export async function applyLockEvent(
 
   if (event.eventType === "unlock") {
     let rentedNow = false;
-    if (eventMs >= window.startMs) {
+    if (unlockCountsAsPickup(eventMs, window.startMs, window.activationMs)) {
       rentedNow = await markRented(supabase, booking, event.eventTimestamp, event.deviceId, signal);
     }
 
