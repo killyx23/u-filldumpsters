@@ -271,13 +271,15 @@ async function handleIglooKeyUsed(
     }], { deviceId, bridgeId: defaultBridgeId() });
   }
 
-  // Phone-side iglooKey Used is not Bridge-sourced — return window needs GET_LOGS confirm.
+  // Phone-side iglooKey Used is the preferred pickup/return signal. GPS confirms
+  // the trailer is back in the yard; a keypad PIN is only the backup.
   const action = await applyLockEvent(supabase, {
     orderId,
     eventType: "unlock",
     eventTimestamp: unlockedAt,
     notes: `unlock via iglooKey Used (token ${tokenId})`,
     bridgeSourced: false,
+    signal: "iglookey",
     deviceId,
   });
   return { orderId, action };
@@ -480,6 +482,7 @@ async function processDeferred(
         eventTimestamp: event.eventTimestamp,
         notes: `${event.eventType} via igloohome-webhook (logType ${event.logType ?? "n/a"})`,
         bridgeSourced: true,
+        signal: "pin",
         deviceId,
       });
       console.log(`[igloohome-webhook] Booking #${orderId}: ${action}`);

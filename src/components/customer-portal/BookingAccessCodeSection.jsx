@@ -450,6 +450,16 @@ export const BookingAccessCodeSection = ({ booking }) => {
             {issuingBackup ? 'Creating backup code…' : 'Get a backup return code'}
           </Button>
         )}
+        {!listed.some((code) => code?.access_pin) && (
+          <Button
+            onClick={handleGeneratePin}
+            disabled={generatingPin || !pinWindowOpen}
+            size="sm"
+            className="bg-yellow-500 hover:bg-yellow-600 text-black"
+          >
+            {generatingPin ? 'Generating backup PIN…' : 'Generate backup keypad PIN'}
+          </Button>
+        )}
         <BookingLockStatusSection bookingId={bookingId} />
       </div>
     );

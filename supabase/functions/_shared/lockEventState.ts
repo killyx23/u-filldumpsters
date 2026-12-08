@@ -1,17 +1,20 @@
 /**
  * Lock-event state machine for self-pickup rentals.
- * - First unlock at/after booking start → Mark Rented (status Delivered + rented_out_at)
- *   and send the rental-started email/SMS.
- * - Each open and close moves the lock's running state. Only the latest event counts.
+ * Clock priority is iglooKey webhook, then GPS, then a keypad PIN.
+ * - An iglooKey unlock at/after booking start marks the rental out. GPS does not
+ *   block it. A later GPS exit keeps that time.
+ * - An iglooKey unlock inside the return window marks the rental returned when
+ *   GPS says the trailer is in the yard or GPS has no fresh fix. If GPS says it
+ *   is still outside, the unlock time is saved until the trailer comes back.
+ * - A keypad PIN sets the clock only when the tracker is quiet and no stronger
+ *   signal has already written it.
  * - A close is a return only inside the return window: from two hours before the
  *   due time onward. Pickup-time lock fiddling is outside that window.
- * - An automatic lock inside the window counts. The 9:36 PM close on order 1369
- *   is a return, not an ignored auto-lock.
  * - After the due time, the sweep reconciles any close the live path missed.
  *   Late fees and stolen flags wait until that pass has run.
  */
 
-import { gpsOwnsLockClock } from "./gpsClock.ts";
+import { gpsOwnsLockClock, gpsYardSide } from "./gpsClock.ts";
 import { ensureUnitAssignment, releaseUnitAssignment, unitIdForLock } from "./unitAssignment.ts";
 import { BOOKING_WINDOW_COLUMNS, getBookingWindow, RETURN_GRACE_MS } from "./pinTiming.ts";
 import { isDeliveryBooking } from "./deliveryBooking.ts";
@@ -40,7 +43,46 @@ export type LockEventInput = {
    * sync-lock-activity pull). False/omitted for phone-only signals (iglooKey Used 1001).
    */
   bridgeSourced?: boolean;
+  /** iglooKey webhook is the preferred clock. A keypad event is the backup. */
+  signal?: "iglookey" | "pin";
 };
+
+/** Saved on the booking until GPS sees the trailer back in the yard. */
+export const IGLOO_KEY_RETURN_AT = "iglooKeyReturnAt";
+
+const CLOCK_RANK: Record<string, number> = { lock: 1, gps: 2, iglookey: 3, manual: 4 };
+
+function clockRank(source: unknown): number {
+  return CLOCK_RANK[String(source || "")] ?? 0;
+}
+
+function sourceFor(signal: "iglookey" | "pin"): "iglookey" | "lock" {
+  return signal === "iglookey" ? "iglookey" : "lock";
+}
+
+export function getIglooKeyReturnAt(addons: unknown): string | null {
+  if (!addons || typeof addons !== "object" || Array.isArray(addons)) return null;
+  const value = (addons as Record<string, unknown>)[IGLOO_KEY_RETURN_AT];
+  return typeof value === "string" && value ? value : null;
+}
+
+function addonsWithIglooKeyReturn(addons: unknown, at: string | null): Record<string, unknown> {
+  const next =
+    addons && typeof addons === "object" && !Array.isArray(addons)
+      ? { ...(addons as Record<string, unknown>) }
+      : {};
+  if (at) next[IGLOO_KEY_RETURN_AT] = at;
+  else delete next[IGLOO_KEY_RETURN_AT];
+  return next;
+}
+
+export function consumeIglooKeyReturn(
+  addons: unknown,
+): { at: string | null; addons?: Record<string, unknown> } {
+  const at = getIglooKeyReturnAt(addons);
+  if (!at) return { at: null };
+  return { at, addons: addonsWithIglooKeyReturn(addons, null) };
+}
 
 /** A close this soon after an unlock is the padlock auto-locking, not a return. */
 export const AUTOLOCK_DWELL_MS = 2 * 60 * 1000;
@@ -216,23 +258,34 @@ async function markRented(
   booking: Record<string, unknown>,
   eventTimestamp: string,
   deviceId?: string | null,
+  signal: "iglookey" | "pin" = "pin",
 ): Promise<boolean> {
-  if (booking.rented_out_at) return false;
-  if (await gpsOwnsLockClock(supabase, { bookingId: Number(booking.id), deviceId })) return false;
-  const { error } = await supabase
-    .from("bookings")
-    .update({
-      rented_out_at: eventTimestamp,
-      checkout_clock_source: "lock",
-      status: "Delivered",
-    })
-    .eq("id", booking.id)
-    .is("rented_out_at", null);
+  const nextSource = sourceFor(signal);
+  const currentSource = String(booking.checkout_clock_source || "");
+  if (booking.rented_out_at && clockRank(currentSource) >= clockRank(nextSource)) return false;
+  if (booking.rented_out_at && currentSource === "gps" && signal === "iglookey") {
+    const currentMs = new Date(String(booking.rented_out_at)).getTime();
+    const nextMs = new Date(eventTimestamp).getTime();
+    if (Number.isFinite(currentMs) && Number.isFinite(nextMs) && nextMs > currentMs) return false;
+  }
+  if (signal === "pin" && await gpsOwnsLockClock(supabase, { bookingId: Number(booking.id), deviceId })) {
+    return false;
+  }
+  const patch: Record<string, unknown> = {
+    rented_out_at: eventTimestamp,
+    checkout_clock_source: nextSource,
+  };
+  if (String(booking.status || "") === "Confirmed") patch.status = "Delivered";
+  let update = supabase.from("bookings").update(patch).eq("id", booking.id);
+  if (!booking.rented_out_at) update = update.is("rented_out_at", null);
+  const { error } = await update;
   if (error) {
     console.error(`[lockEventState] markRented failed for #${booking.id}:`, error);
     return false;
   }
-  console.log(`[lockEventState] Booking #${booking.id} marked Rented at ${eventTimestamp}`);
+  console.log(`[lockEventState] Booking #${booking.id} marked Rented at ${eventTimestamp} via ${nextSource}`);
+  booking.rented_out_at = eventTimestamp;
+  booking.checkout_clock_source = nextSource;
   const unitId = await unitIdForLock(supabase, deviceId);
   if (unitId) await ensureUnitAssignment(supabase, Number(booking.id), unitId);
 
@@ -245,54 +298,80 @@ async function markRented(
   return true;
 }
 
+async function rememberIglooKeyReturn(
+  supabase: SupabaseClient,
+  booking: Record<string, unknown>,
+  unlockedAt: string,
+): Promise<void> {
+  const existing = getIglooKeyReturnAt(booking.addons);
+  const existingMs = existing ? new Date(existing).getTime() : Number.NaN;
+  const nextMs = new Date(unlockedAt).getTime();
+  const at = existing && Number.isFinite(existingMs) && existingMs <= nextMs ? existing : unlockedAt;
+  const addons = addonsWithIglooKeyReturn(booking.addons, at);
+  const { error } = await supabase.from("bookings").update({ addons }).eq("id", booking.id);
+  if (error) {
+    console.error(`[lockEventState] iglooKey return wait failed for #${booking.id}:`, error);
+    return;
+  }
+  booking.addons = addons;
+}
+
 async function markReturned(
   supabase: SupabaseClient,
   booking: Record<string, unknown>,
   eventTimestamp: string,
   deviceId?: string | null,
+  signal: "iglookey" | "pin" = "pin",
 ): Promise<boolean> {
-  if (!booking.rented_out_at || booking.returned_at) return false;
-  if (await gpsOwnsLockClock(supabase, { bookingId: Number(booking.id), deviceId })) return false;
+  if (!booking.rented_out_at) return false;
+  const remembered = consumeIglooKeyReturn(booking.addons);
+  const nextSource = remembered.at ? "iglookey" : sourceFor(signal);
+  const currentSource = String(booking.return_clock_source || "");
+  if (booking.returned_at && clockRank(currentSource) >= clockRank(nextSource)) return false;
+  if (booking.returned_at && currentSource === "gps" && nextSource === "iglookey") {
+    const currentMs = new Date(String(booking.returned_at)).getTime();
+    const nextMs = new Date(remembered.at || eventTimestamp).getTime();
+    if (Number.isFinite(currentMs) && Number.isFinite(nextMs) && nextMs > currentMs) return false;
+  }
+  if (signal === "pin" && await gpsOwnsLockClock(supabase, { bookingId: Number(booking.id), deviceId })) {
+    return false;
+  }
+  const stamp = remembered.at || eventTimestamp;
   const addons = (() => {
-    if (!getBridgeReturnPending(booking.addons)) {
-      return booking.addons && typeof booking.addons === "object" && !Array.isArray(booking.addons)
-        ? booking.addons
-        : undefined;
-    }
-    const next =
+    const base = remembered.addons ?? (
       booking.addons && typeof booking.addons === "object" && !Array.isArray(booking.addons)
         ? { ...(booking.addons as Record<string, unknown>) }
-        : {};
-    delete next.bridgeReturnPending;
-    return next;
+        : {}
+    );
+    if (!getBridgeReturnPending(base)) return remembered.addons ? base : undefined;
+    delete base.bridgeReturnPending;
+    return base;
   })();
-  const { data, error } = await supabase
-    .from("bookings")
-    .update({
-      returned_at: eventTimestamp,
-      return_lock_at: eventTimestamp,
-      return_clock_source: "lock",
-      status: "pending_checklist",
-      ...(addons !== undefined ? { addons } : {}),
-    })
-    .eq("id", booking.id)
-    .is("returned_at", null)
-    .not("rented_out_at", "is", null)
-    .select("id")
-    .maybeSingle();
+  const patch: Record<string, unknown> = {
+    returned_at: stamp,
+    return_lock_at: stamp,
+    return_clock_source: nextSource,
+    ...(addons !== undefined ? { addons } : {}),
+  };
+  const status = String(booking.status || "");
+  if (status === "Delivered" || status === "Confirmed") patch.status = "pending_checklist";
+  let update = supabase.from("bookings").update(patch).eq("id", booking.id).not("rented_out_at", "is", null);
+  if (!booking.returned_at) update = update.is("returned_at", null);
+  const { data, error } = await update.select("id").maybeSingle();
   if (error || !data) {
     if (error) console.error(`[lockEventState] markReturned failed for #${booking.id}:`, error);
     return false;
   }
-  booking.returned_at = eventTimestamp;
+  booking.returned_at = stamp;
+  booking.return_clock_source = nextSource;
   if (addons !== undefined) booking.addons = addons;
-  console.log(`[lockEventState] Booking #${booking.id} marked Returned at ${eventTimestamp}`);
+  console.log(`[lockEventState] Booking #${booking.id} marked Returned at ${stamp} via ${nextSource}`);
   await releaseUnitAssignment(supabase, Number(booking.id));
 
   if (!booking.return_notified_at) {
     await invokeNotify(supabase, "send-return-confirmation", {
       order_id: booking.id,
-      lock_event_timestamp: eventTimestamp,
+      lock_event_timestamp: stamp,
     });
   }
   return true;
@@ -307,7 +386,7 @@ export async function confirmBridgeYardReturn(
   const { data: booking, error } = await supabase
     .from("bookings")
     .select(
-      `id, status, plan, addons, ${BOOKING_WINDOW_COLUMNS}, rented_out_at, returned_at, rental_started_notified_at, return_notified_at`,
+      `id, status, plan, addons, ${BOOKING_WINDOW_COLUMNS}, rented_out_at, returned_at, checkout_clock_source, return_clock_source, rental_started_notified_at, return_notified_at`,
     )
     .eq("id", orderId)
     .maybeSingle();
@@ -351,7 +430,7 @@ export async function applyLockEvent(
   const { data: booking, error } = await supabase
     .from("bookings")
     .select(
-      `id, status, plan, addons, ${BOOKING_WINDOW_COLUMNS}, rented_out_at, returned_at, rental_started_notified_at, return_notified_at`,
+      `id, status, plan, addons, ${BOOKING_WINDOW_COLUMNS}, rented_out_at, returned_at, checkout_clock_source, return_clock_source, rental_started_notified_at, return_notified_at`,
     )
     .eq("id", event.orderId)
     .single();
@@ -372,13 +451,12 @@ export async function applyLockEvent(
     ? new Date(String(booking.rented_out_at)).getTime()
     : null;
 
+  const signal = event.signal || (event.bridgeSourced === false ? "iglookey" : "pin");
+
   if (event.eventType === "unlock") {
     let rentedNow = false;
-    if (eventMs >= window.startMs && !booking.rented_out_at) {
-      rentedNow = await markRented(supabase, booking, event.eventTimestamp, event.deviceId);
-      if (rentedNow) {
-        booking.rented_out_at = event.eventTimestamp;
-      }
+    if (eventMs >= window.startMs) {
+      rentedNow = await markRented(supabase, booking, event.eventTimestamp, event.deviceId, signal);
     }
 
     const rentedForReturn = booking.rented_out_at
@@ -390,15 +468,31 @@ export async function applyLockEvent(
       rentedForReturn,
     );
 
-    // Any matched unlock inside the return window must prove yard Bridge contact
-    // before we mark returned (and send the return email).
-    if (unlockInReturnWindow && booking.rented_out_at && !booking.returned_at) {
-      if (event.bridgeSourced) {
-        await markReturned(supabase, booking, event.eventTimestamp, event.deviceId);
+    // iglooKey plus GPS decide the return. A keypad unlock is only a backup,
+    // and a phone unlock that is not an iglooKey still waits for the yard Bridge.
+    const iglooCanReplaceReturn = signal === "iglookey" &&
+      (booking.return_clock_source === "gps" || booking.return_clock_source === "lock");
+    if (unlockInReturnWindow && booking.rented_out_at && (!booking.returned_at || iglooCanReplaceReturn)) {
+      if (signal === "iglookey") {
+        const side = await gpsYardSide(supabase, {
+          bookingId: Number(booking.id),
+          deviceId: event.deviceId,
+        });
+        if (side === "outside" && !booking.returned_at) {
+          await rememberIglooKeyReturn(supabase, booking, event.eventTimestamp);
+          return rentedNow ? "marked_rented_iglookey_return_waiting" : "iglookey_return_waiting_on_gps";
+        }
+        if (side !== "outside") {
+          await markReturned(supabase, booking, event.eventTimestamp, event.deviceId, "iglookey");
+          return rentedNow ? "marked_rented_and_returned" : "marked_returned";
+        }
+      } else if (event.bridgeSourced) {
+        await markReturned(supabase, booking, event.eventTimestamp, event.deviceId, "pin");
         return rentedNow ? "marked_rented_and_returned" : "marked_returned";
+      } else {
+        await requestBridgeReturnConfirm(supabase, booking, event.eventTimestamp);
+        return rentedNow ? "marked_rented_bridge_return_pending" : "bridge_return_pending";
       }
-      await requestBridgeReturnConfirm(supabase, booking, event.eventTimestamp);
-      return rentedNow ? "marked_rented_bridge_return_pending" : "bridge_return_pending";
     }
 
     if (rentedNow) return "marked_rented";
@@ -426,7 +520,7 @@ export async function applyLockEvent(
       return inserted ? "logged_lock_awaiting_bridge" : "duplicate_lock";
     }
     const pending = getBridgeReturnPending(booking.addons);
-    await markReturned(supabase, booking, pending?.unlockedAt || event.eventTimestamp, event.deviceId);
+    await markReturned(supabase, booking, pending?.unlockedAt || event.eventTimestamp, event.deviceId, "pin");
     return "marked_returned";
   }
 
@@ -440,7 +534,7 @@ export async function applyLockEvent(
     return inserted ? "logged_lock" : "duplicate_lock";
   }
 
-  await markReturned(supabase, booking, latest.event_timestamp, event.deviceId);
+  await markReturned(supabase, booking, latest.event_timestamp, event.deviceId, signal);
   return "marked_returned";
 }
 

@@ -1,11 +1,14 @@
 /**
  * Turn a confirmed yard crossing into rented_out_at / returned_at.
- * A crossing with zero or several self-pickup bookings is an alert, not a guess.
+ * An iglooKey webhook time is kept. GPS fills in when that webhook has not
+ * arrived, and a yard entry uses a saved iglooKey time when the trailer was
+ * still outside. A crossing with zero or several self-pickup bookings is an
+ * alert, not a guess.
  */
 
 import { isDeliveryBooking } from "./deliveryBooking.ts";
 import { CHECKOUT_LEAD_MS, GPS_FRESH_MS, GPS_SILENT_MS, GPS_STREAK, isoFromMs } from "./gpsGeofence.ts";
-import { closeCountsAsReturn } from "./lockEventState.ts";
+import { closeCountsAsReturn, consumeIglooKeyReturn } from "./lockEventState.ts";
 import { BOOKING_WINDOW_COLUMNS, getBookingWindow } from "./pinTiming.ts";
 import { ensureUnitAssignment, releaseUnitAssignment } from "./unitAssignment.ts";
 
@@ -205,7 +208,9 @@ export async function applyGpsCheckout(
 ): Promise<"applied" | "kept" | "skipped"> {
   const status = String(booking.status || "");
   if (status !== "Confirmed" && status !== "Delivered") return "skipped";
-  const replace = !booking.rented_out_at || booking.checkout_clock_source === "lock";
+  const source = String(booking.checkout_clock_source || "");
+  if (source === "iglookey" || source === "manual") return "kept";
+  const replace = !booking.rented_out_at || source === "lock";
   if (!replace) return "kept";
 
   const patch: Record<string, unknown> = {
@@ -236,14 +241,29 @@ export async function applyGpsReturn(
   const status = String(booking.status || "");
   if (status === "Completed") return "alert";
   if (booking.return_clock_source === "manual") return "alert";
-  if (booking.returned_at && booking.return_clock_source !== "lock" && booking.return_clock_source !== null) {
+  const remembered = consumeIglooKeyReturn(booking.addons);
+  const source = remembered.at ? "iglookey" : "gps";
+  if (booking.return_clock_source === "iglookey") return "skipped";
+  if (booking.returned_at && booking.return_clock_source === "gps" && remembered.at) {
+    const currentMs = new Date(String(booking.returned_at)).getTime();
+    const nextMs = new Date(remembered.at).getTime();
+    if (Number.isFinite(currentMs) && Number.isFinite(nextMs) && nextMs > currentMs) return "skipped";
+  }
+  if (
+    booking.returned_at &&
+    booking.return_clock_source !== "lock" &&
+    booking.return_clock_source !== null &&
+    !remembered.at
+  ) {
     return "skipped";
   }
 
+  const stamp = remembered.at || atIso;
   const patch: Record<string, unknown> = {
-    returned_at: atIso,
-    return_lock_at: atIso,
-    return_clock_source: "gps",
+    returned_at: stamp,
+    return_lock_at: stamp,
+    return_clock_source: source,
+    ...(remembered.addons ? { addons: remembered.addons } : {}),
   };
   if (status === "Delivered" || status === "Confirmed") patch.status = "pending_checklist";
   const { error } = await supabase.from("bookings").update(patch).eq("id", booking.id);
@@ -254,7 +274,7 @@ export async function applyGpsReturn(
   if (!booking.return_notified_at) {
     await invokeNotify(supabase, "send-return-confirmation", {
       order_id: booking.id,
-      lock_event_timestamp: atIso,
+      lock_event_timestamp: stamp,
     });
   }
   await writeMileageDelta(supabase, booking, mileage);

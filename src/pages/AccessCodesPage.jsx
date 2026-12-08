@@ -743,11 +743,40 @@ export const AccessCodesPage = ({ customerData }) => {
               </motion.div>
             </>
           ) : (
+            <div className="space-y-6">
+            {iglooKeyUrl && (
+              <Card className="bg-slate-900 backdrop-blur-lg border-sky-400/50 shadow-2xl">
+                <CardContent className="p-8 md:p-12">
+                  <div className="text-center space-y-6">
+                    <div>
+                      <p className="text-xs uppercase tracking-widest text-sky-300 font-semibold mb-2">
+                        Primary — Bluetooth unlock
+                      </p>
+                      <div className="bg-white rounded-lg p-4 inline-block">
+                        <QRCodeSVG value={iglooKeyUrl} size={220} level="M" />
+                      </div>
+                      <p className="text-sm text-gray-300 mt-3 max-w-md mx-auto">
+                        Scan this with your phone at the padlock. Android Chrome works without an app; iPhone may prompt for the Igloo app.
+                      </p>
+                    </div>
+                    <Button asChild className="bg-yellow-400 hover:bg-yellow-300 text-slate-900 font-bold">
+                      <a href={iglooKeyUrl} target="_blank" rel="noreferrer">
+                        Open unlock link
+                      </a>
+                    </Button>
+                  </div>
+                </CardContent>
+              </Card>
+            )}
             <Card className="bg-yellow-50/90 backdrop-blur-sm border-yellow-200">
               <CardContent className="p-8 text-center">
                 <Key className="h-16 w-16 text-yellow-600 mx-auto mb-4" />
                 <h2 className="text-2xl font-bold text-yellow-900 mb-2">
-                  {issuingToLock || accessCode?.access_pin ? 'Issuing to Lock…' : 'Preparing Your Access PIN'}
+                  {issuingToLock || accessCode?.access_pin
+                    ? 'Issuing backup PIN to the lock…'
+                    : iglooKeyUrl
+                      ? 'Need a backup keypad PIN?'
+                      : 'Preparing Your Access PIN'}
                 </h2>
                 
                 {retryCount >= MAX_RETRIES ? (
@@ -763,8 +792,10 @@ export const AccessCodesPage = ({ customerData }) => {
                   <>
                     <p className="text-yellow-800 text-lg mb-6">
                       {issuingToLock || accessCode?.access_pin
-                        ? 'Your PIN was sent to the padlock and we are waiting for confirmation. This usually finishes within a few minutes.'
-                        : 'Your pickup window is open. Our system creates your PIN automatically within about 5 minutes. You can also generate it manually below.'}
+                        ? 'Your backup PIN was sent to the padlock and we are waiting for confirmation. This usually finishes within a few minutes.'
+                        : iglooKeyUrl
+                          ? 'The Bluetooth link above is the way to unlock. Generate a keypad PIN here if the phone link is not working.'
+                          : 'Your pickup window is open. Our system creates your PIN automatically within about 5 minutes. You can also generate it manually below.'}
                     </p>
                     {retryCount > 0 && (
                       <p className="text-sm text-yellow-700 mb-4">
@@ -788,7 +819,7 @@ export const AccessCodesPage = ({ customerData }) => {
                     ) : (
                       <>
                         <Key className="h-4 w-4 mr-2" />
-                        Generate Access PIN
+                        {iglooKeyUrl ? 'Generate backup keypad PIN' : 'Generate Access PIN'}
                       </>
                     )}
                   </Button>
@@ -815,6 +846,7 @@ export const AccessCodesPage = ({ customerData }) => {
                 )}
               </CardContent>
             </Card>
+            </div>
           )}
         </motion.div>
 

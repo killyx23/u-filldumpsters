@@ -40,10 +40,11 @@ import { IncludedDumpFlatRateCopy } from '@/components/IncludedDumpFlatRateCopy'
 import { listBookingAddonItems } from '@/utils/equipmentReturnDisplay';
 
 function clockSourceLabel(base, source, notified) {
+  if (source === 'iglookey') return `${base} (iglooKey)`;
   if (source === 'gps') return `${base} (GPS)`;
-  if (source === 'lock') return `${base} (lock)`;
+  if (source === 'lock') return `${base} (keypad PIN)`;
   if (source === 'manual') return `${base} (manual)`;
-  if (notified) return `${base} (lock detected)`;
+  if (notified) return `${base} (iglooKey)`;
   return base;
 }
 
@@ -1474,10 +1475,10 @@ export const ActiveRentals = ({ bookings = [], equipment = [], onUpdate, custome
                                   />
                                 )}
                                 {isPickup && !booking.rented_out_at && (
-                                  <p className="text-xs text-blue-200/80 italic">A GPS yard exit sets the rental clock when the tracker has a fresh fix. Otherwise the first unlock does, or you can mark it rented.</p>
+                                  <p className="text-xs text-blue-200/80 italic">An iglooKey unlock starts the rental. GPS confirms the trailer left and fills in if that unlock has not arrived. A keypad PIN is the backup when the tracker is quiet, or you can mark it rented.</p>
                                 )}
                                 {isPickup && booking.rented_out_at && !booking.returned_at && (
-                                  <p className="text-xs text-blue-200/80 italic">A GPS yard entry sets the return. If the tracker has no fresh fix, a lock close from two hours before the return time does. If the trailer is in the yard but out of range, mark it returned with a photo or gate scan.</p>
+                                  <p className="text-xs text-blue-200/80 italic">An iglooKey unlock near the return time finishes the rental when GPS sees the trailer in the yard, or when the tracker is quiet. If GPS still shows it outside, the return waits until it comes back. A keypad close is the backup. If it is in the yard but out of range, mark it returned with a photo or gate scan.</p>
                                 )}
                             </div>
                            
