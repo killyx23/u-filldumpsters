@@ -57,6 +57,7 @@ export default function GpsYardPanel() {
   const [attachIds, setAttachIds] = useState({});
   const [linkForm, setLinkForm] = useState({ macid: '', unitId: '' });
   const [savingLink, setSavingLink] = useState(false);
+  const [pendingYardId, setPendingYardId] = useState(null);
 
   const load = useCallback(async ({ silent = false } = {}) => {
     if (!silent) setLoading(true);
@@ -139,6 +140,26 @@ export default function GpsYardPanel() {
     }).eq('id', yard.id);
     if (error) toast({ title: 'Could not update yard', description: error.message, variant: 'destructive' });
     else load();
+  };
+
+  const deleteYard = async (yard) => {
+    if (pendingYardId !== yard.id) {
+      setPendingYardId(yard.id);
+      return;
+    }
+    const label = yard.name?.trim() || 'this yard';
+    const { data, error } = await supabase.from('yards').delete().eq('id', yard.id).select('id');
+    if (error || !data?.length) {
+      toast({
+        title: 'Could not delete yard',
+        description: error?.message || 'That yard is still saved.',
+        variant: 'destructive',
+      });
+      return;
+    }
+    setPendingYardId(null);
+    toast({ title: `Deleted ${label}` });
+    load();
   };
 
   const unitLabel = (unit) => (
@@ -287,9 +308,15 @@ export default function GpsYardPanel() {
                   <span>
                     {yard.name}: {yard.lat}, {yard.lon} · {yard.radius_meters} m · {yard.is_active ? 'active' : 'paused'}
                   </span>
-                  <Button type="button" size="sm" variant="outline" onClick={() => toggleYard(yard)}>
-                    {yard.is_active ? 'Pause' : 'Activate'}
-                  </Button>
+                  <div className="flex items-center gap-2">
+                    <Button type="button" size="sm" variant="outline" onClick={() => toggleYard(yard)}>
+                      {yard.is_active ? 'Pause' : 'Activate'}
+                    </Button>
+                    <Button type="button" size="sm" variant="destructive" onClick={() => deleteYard(yard)}>
+                      <Trash2 className="mr-1 h-3.5 w-3.5" />
+                      {pendingYardId === yard.id ? 'Confirm delete' : 'Delete'}
+                    </Button>
+                  </div>
                 </li>
               ))}
             </ul>

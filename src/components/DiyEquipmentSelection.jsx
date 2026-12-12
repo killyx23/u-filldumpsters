@@ -31,8 +31,8 @@ export const DiyEquipmentSelection = ({ onSelectMachine, onBack, machines = DIY_
             Compact Equipment Rental
           </h1>
           <p className="text-blue-200 text-lg max-w-2xl mx-auto">
-            Choose the machine you want to rent. Next you&apos;ll enter booking details
-            just like our other self-pickup rentals.
+            Choose the machine you want to rent. Next you&apos;ll see photos and details
+            about that equipment before booking.
           </p>
         </motion.div>
 
