@@ -17,8 +17,10 @@ import { MasterRentalAgreementPage } from '@/pages/MasterRentalAgreementPage';
 import { AdminDashboard } from '@/pages/AdminDashboard';
 import { AdminLogin } from '@/pages/AdminLogin';
 import { AdminMfaPage } from '@/pages/AdminMfaPage';
+import { AdminResetPassword } from '@/pages/AdminResetPassword';
 import { CustomerDetailView } from '@/components/admin/customer-detail/CustomerDetailView';
 import { AdminRouteGuard } from '@/components/AdminRouteGuard';
+import { AdminIdleLogout } from '@/components/AdminIdleLogout';
 import { SupabaseAuthProvider } from '@/contexts/SupabaseAuthContext';
 import { BookingFlowProvider } from '@/contexts/BookingFlowContext';
 import { CustomerPortalLogin } from '@/pages/CustomerPortalLogin';
@@ -113,6 +115,7 @@ function App() {
     <SupabaseAuthProvider>
       <Router>
         <ScrollToTop />
+        <AdminIdleLogout />
         <BrevoChat />
         <HostSplitGate>
         <BookingFlowProvider>
@@ -145,6 +148,7 @@ function App() {
               <Route path="/hardware-protection-plan" element={<HardwareProtectionPlanPage />} />
               <Route path="/admin-login" element={<AdminLogin />} />
               <Route path="/admin-mfa" element={<AdminMfaPage />} />
+              <Route path="/admin-reset-password" element={<AdminResetPassword />} />
               <Route path="/customer-login" element={<CustomerLogin />} />
               <Route path="/login" element={<CustomerLogin />} />
               <Route path="/customer-portal-login" element={<CustomerPortalLogin />} />

@@ -13,6 +13,7 @@ export const AdminLogin = () => {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [isResetting, setIsResetting] = useState(false);
 
   const {
     user,
@@ -24,6 +25,8 @@ export const AdminLogin = () => {
     mfaReady,
     signIn,
     signOut,
+    isPasswordRecovery,
+    requestAdminPasswordReset,
   } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
@@ -43,6 +46,11 @@ export const AdminLogin = () => {
 
     if (isSubmitting && !user) {
       setIsSubmitting(false);
+      return;
+    }
+
+    if (user && isPasswordRecovery) {
+      navigate('/admin-reset-password', { replace: true });
       return;
     }
 
@@ -82,6 +90,7 @@ export const AdminLogin = () => {
     needsMfaChallenge,
     mfaReady,
     isSubmitting,
+    isPasswordRecovery,
     navigate,
     location,
     toast,
@@ -147,7 +156,34 @@ export const AdminLogin = () => {
     }
   };
 
-  const isLoading = isSubmitting || authLoading;
+  const handleForgotPassword = async () => {
+    if (!email) {
+      toast({
+        variant: 'destructive',
+        title: 'Enter your admin email',
+        description: 'Type the admin email first, then request a reset.',
+      });
+      return;
+    }
+
+    setIsResetting(true);
+    const { error } = await requestAdminPasswordReset(email.trim());
+    setIsResetting(false);
+    if (error) {
+      toast({
+        variant: 'destructive',
+        title: 'Could not send reset email',
+        description: error.message,
+      });
+      return;
+    }
+    toast({
+      title: 'Check your email',
+      description: 'If that address is an admin account, a reset link is on the way.',
+    });
+  };
+
+  const isLoading = isSubmitting || authLoading || isResetting;
 
   return (
     <motion.div
@@ -229,6 +265,14 @@ export const AdminLogin = () => {
               </>
             )}
           </Button>
+          <button
+            type="button"
+            onClick={handleForgotPassword}
+            disabled={isLoading}
+            className="w-full text-sm text-yellow-300 hover:text-yellow-200 underline-offset-2 hover:underline disabled:opacity-50"
+          >
+            {isResetting ? 'Sending reset email…' : 'Forgot password?'}
+          </button>
         </form>
 
         <div className="pt-4 border-t border-white/10">

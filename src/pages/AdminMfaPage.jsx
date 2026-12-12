@@ -372,6 +372,7 @@ export const AdminMfaPage = () => {
     mfaReady,
     refreshMfa,
     signOut,
+    isPasswordRecovery,
   } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
@@ -411,6 +412,7 @@ export const AdminMfaPage = () => {
     ? 'challenge'
     : decideAdminMfaView({
         currentAal,
+        isPasswordRecovery,
         verifiedTotpCount: needsMfaEnrollment ? 0 : (needsMfaChallenge || currentAal === 'aal2' ? 1 : 0),
       });
 

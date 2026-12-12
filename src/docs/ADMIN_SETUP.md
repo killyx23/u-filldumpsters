@@ -20,6 +20,12 @@ curl -X PUT "https://<project-ref>.supabase.co/auth/v1/admin/users/<USER_ID>" \
   -d '{"app_metadata":{"is_admin":true}}'
 ```
 
+## Password reset
+
+- Locked out: on `/admin-login`, enter the admin email and choose **Forgot password**. The recovery email opens `/admin-reset-password` on the staff host.
+- Signed in: **Settings → Change my password**.
+- Another admin: **Settings → Reset another admin password** (`reset-admin-password` edge function, MFA required). Shows a one-time recovery link that expires in 15 minutes. The authenticator is still required.
+
 ## Additional admins
 
 Logged-in admins can invite others from **Admin Dashboard → Settings → Invite Admin**.

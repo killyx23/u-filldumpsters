@@ -21,7 +21,7 @@
     "test:pin-windows": "node --test tools/test-pin-notify-windows.mjs",
     "test:pin-reconciler": "node tools/test-pin-reconciler-local.mjs",
     "test:scheduled-algopin": "npx --yes tsx tools/mint-scheduled-hourly-algopin.mjs",
-    "test:admin-mfa": "node --test src/lib/adminMfa.test.mjs && node tools/test-admin-mfa.mjs",
+    "test:admin-mfa": "node --test src/lib/adminMfa.test.mjs src/lib/adminSessionPolicy.test.mjs && node tools/test-admin-mfa.mjs",
     "test:calendar-hints": "node --test src/utils/calendarAvailabilityHints.test.mjs",
     "test:host-split": "node --test src/utils/hostSplit.test.mjs",
     "test:portal-alerts": "node --test src/utils/portalMenuAlerts.test.mjs"

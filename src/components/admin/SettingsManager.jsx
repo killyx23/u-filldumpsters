@@ -11,7 +11,7 @@ import { AdminMfaSettings } from '@/components/admin/AdminMfaSettings';
 import LockPresencePanel from '@/components/admin/LockPresencePanel';
 
 export const SettingsManager = () => {
-  const { isAdmin } = useAuth();
+  const { isAdmin, updatePassword } = useAuth();
   const [apiKey, setApiKey] = useState('');
   const [isSet, setIsSet] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -20,6 +20,12 @@ export const SettingsManager = () => {
   const [inviteFullName, setInviteFullName] = useState('');
   const [inviting, setInviting] = useState(false);
   const [lastInvitePassword, setLastInvitePassword] = useState(null);
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [savingPassword, setSavingPassword] = useState(false);
+  const [resetAdminEmail, setResetAdminEmail] = useState('');
+  const [resettingAdmin, setResettingAdmin] = useState(false);
+  const [lastResetLink, setLastResetLink] = useState(null);
 
   useEffect(() => {
     fetchSettings();
@@ -125,11 +131,88 @@ export const SettingsManager = () => {
     }
   };
 
-  const copyTempPassword = async () => {
-    if (!lastInvitePassword) return;
+  const handleChangeOwnPassword = async (e) => {
+    e.preventDefault();
+    if (newPassword.length < 8) {
+      toast({
+        title: 'Password too short',
+        description: 'Use at least 8 characters.',
+        variant: 'destructive',
+      });
+      return;
+    }
+    if (newPassword !== confirmPassword) {
+      toast({
+        title: 'Passwords do not match',
+        variant: 'destructive',
+      });
+      return;
+    }
+
+    setSavingPassword(true);
+    const { error } = await updatePassword(newPassword);
+    setSavingPassword(false);
+    if (error) {
+      toast({
+        title: 'Could not update password',
+        description: error.message,
+        variant: 'destructive',
+      });
+      return;
+    }
+    setNewPassword('');
+    setConfirmPassword('');
+    toast({
+      title: 'Password updated',
+      description: 'Use the new password the next time you sign in.',
+    });
+  };
+
+  const handleResetOtherAdmin = async (e) => {
+    e.preventDefault();
+    const email = resetAdminEmail.trim();
+    if (!email) return;
+
+    setResettingAdmin(true);
+    setLastResetLink(null);
     try {
-      await navigator.clipboard.writeText(lastInvitePassword);
-      toast({ title: 'Copied', description: 'Temporary password copied to clipboard.' });
+      const { data, error } = await supabase.functions.invoke('reset-admin-password', {
+        body: { email },
+      });
+      if (error) {
+        let message = error.message;
+        try {
+          const errContext = await error.context?.json();
+          if (errContext?.error) message = errContext.error;
+        } catch {
+          // ignore parse errors
+        }
+        throw new Error(message);
+      }
+      if (data?.error) throw new Error(data.error);
+      if (!data?.recovery_link) throw new Error('No recovery link was returned');
+      setLastResetLink(data.recovery_link);
+      toast({
+        title: 'Recovery link created',
+        description: `Link for ${data.email} expires in 15 minutes. Their authenticator is still required.`,
+      });
+      setResetAdminEmail('');
+    } catch (error) {
+      toast({
+        title: 'Could not reset admin password',
+        description: error.message || 'An unexpected error occurred.',
+        variant: 'destructive',
+      });
+    } finally {
+      setResettingAdmin(false);
+    }
+  };
+
+  const copyTempPassword = async (value) => {
+    if (!value) return;
+    try {
+      await navigator.clipboard.writeText(value);
+      toast({ title: 'Copied', description: 'Copied to clipboard.' });
     } catch {
       toast({
         title: 'Copy failed',
@@ -145,6 +228,51 @@ export const SettingsManager = () => {
 
   return (
     <div className="space-y-6">
+      {isAdmin && (
+        <div className="bg-gray-800 p-6 rounded-lg border border-gray-700">
+          <h2 className="text-xl font-bold text-white mb-4 flex items-center">
+            <Key className="mr-2 h-5 w-5 text-yellow-400" />
+            Change my password
+          </h2>
+          <form onSubmit={handleChangeOwnPassword} className="space-y-4 max-w-xl">
+            <div>
+              <Label className="text-gray-300">New password</Label>
+              <Input
+                type="password"
+                autoComplete="new-password"
+                required
+                minLength={8}
+                value={newPassword}
+                onChange={(e) => setNewPassword(e.target.value)}
+                className="mt-2 bg-gray-900 border-gray-700 text-white"
+                disabled={savingPassword}
+              />
+            </div>
+            <div>
+              <Label className="text-gray-300">Confirm password</Label>
+              <Input
+                type="password"
+                autoComplete="new-password"
+                required
+                minLength={8}
+                value={confirmPassword}
+                onChange={(e) => setConfirmPassword(e.target.value)}
+                className="mt-2 bg-gray-900 border-gray-700 text-white"
+                disabled={savingPassword}
+              />
+            </div>
+            <Button
+              type="submit"
+              disabled={savingPassword || !newPassword}
+              className="bg-yellow-500 hover:bg-yellow-600 text-black font-semibold"
+            >
+              {savingPassword ? <Loader2 className="h-4 w-4 animate-spin mr-2" /> : null}
+              Update password
+            </Button>
+          </form>
+        </div>
+      )}
+
       <AdminMfaSettings />
 
       <LockPresencePanel />
@@ -242,7 +370,7 @@ export const SettingsManager = () => {
               <p className="text-sm text-yellow-200 font-medium mb-2">Temporary password (shown once)</p>
               <div className="flex items-center gap-2">
                 <code className="flex-1 text-sm text-white break-all font-mono">{lastInvitePassword}</code>
-                <Button type="button" variant="outline" size="sm" onClick={copyTempPassword} className="shrink-0 border-gray-600">
+                <Button type="button" variant="outline" size="sm" onClick={() => copyTempPassword(lastInvitePassword)} className="shrink-0 border-gray-600">
                   <Copy className="h-4 w-4 mr-1" />
                   Copy
                 </Button>
@@ -250,6 +378,52 @@ export const SettingsManager = () => {
               <p className="text-xs text-gray-400 mt-2">
                 Share this securely with the new admin. They should change it after first login at /admin-login.
               </p>
+            </div>
+          )}
+        </div>
+      )}
+
+      {isAdmin && (
+        <div className="bg-gray-800 p-6 rounded-lg border border-gray-700">
+          <h2 className="text-xl font-bold text-white mb-4 flex items-center">
+            <Key className="mr-2 h-5 w-5 text-yellow-400" />
+            Reset another admin password
+          </h2>
+          <p className="text-sm text-gray-400 mb-4">
+            Creates a one-time recovery link that expires in 15 minutes. It does not set a password and does not skip the authenticator. Use Forgot password on /admin-login if you are locked out of your own account.
+          </p>
+          <form onSubmit={handleResetOtherAdmin} className="space-y-4 max-w-xl">
+            <div>
+              <Label className="text-gray-300">Admin email</Label>
+              <Input
+                type="email"
+                required
+                value={resetAdminEmail}
+                onChange={(e) => setResetAdminEmail(e.target.value)}
+                placeholder="admin@example.com"
+                className="mt-2 bg-gray-900 border-gray-700 text-white"
+                disabled={resettingAdmin}
+              />
+            </div>
+            <Button
+              type="submit"
+              disabled={resettingAdmin || !resetAdminEmail.trim()}
+              className="bg-yellow-500 hover:bg-yellow-600 text-black font-semibold"
+            >
+              {resettingAdmin ? <Loader2 className="h-4 w-4 animate-spin mr-2" /> : <Key className="h-4 w-4 mr-2" />}
+              Reset password
+            </Button>
+          </form>
+          {lastResetLink && (
+            <div className="mt-4 p-4 rounded-md bg-gray-900 border border-yellow-500/40">
+              <p className="text-sm text-yellow-200 font-medium mb-2">Recovery link (expires in 15 minutes)</p>
+              <div className="flex items-center gap-2">
+                <code className="flex-1 text-sm text-white break-all font-mono">{lastResetLink}</code>
+                <Button type="button" variant="outline" size="sm" onClick={() => copyTempPassword(lastResetLink)} className="shrink-0 border-gray-600">
+                  <Copy className="h-4 w-4 mr-1" />
+                  Copy
+                </Button>
+              </div>
             </div>
           )}
         </div>

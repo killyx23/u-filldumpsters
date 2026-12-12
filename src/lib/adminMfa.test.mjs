@@ -21,6 +21,24 @@ test('aal2 with verified TOTP goes to dashboard', () => {
   assert.equal(decideAdminMfaView({ currentAal: 'aal2', verifiedTotpCount: 1 }), 'dashboard');
 });
 
+test('password recovery with a verified TOTP cannot enroll or skip to the dashboard', () => {
+  assert.equal(
+    decideAdminMfaView({ currentAal: 'aal1', verifiedTotpCount: 1, isPasswordRecovery: true }),
+    'challenge',
+  );
+  assert.equal(
+    decideAdminMfaView({ currentAal: 'aal2', verifiedTotpCount: 1, isPasswordRecovery: true }),
+    'challenge',
+  );
+});
+
+test('password recovery with no authenticator still enrolls', () => {
+  assert.equal(
+    decideAdminMfaView({ currentAal: 'aal1', verifiedTotpCount: 0, isPasswordRecovery: true }),
+    'enroll',
+  );
+});
+
 test('parseJwtAal reads aal from a JWT payload', () => {
   const payload = Buffer.from(JSON.stringify({ aal: 'aal2' })).toString('base64url');
   const token = `eyJhbGciOiJub25lIn0.${payload}.x`;

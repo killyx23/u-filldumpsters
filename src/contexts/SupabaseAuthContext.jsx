@@ -3,6 +3,7 @@ import React, { createContext, useContext, useEffect, useState, useCallback, use
 import { supabase } from '@/lib/customSupabaseClient';
 import { useToast } from '@/components/ui/use-toast';
 import { getVerifiedTotpFactors, isInvalidSessionError, parseJwtAal } from '@/lib/adminMfa';
+import { getAdminPasswordResetUrl } from '@/utils/getAppOrigin';
 
 const AuthContext = createContext(undefined);
 
@@ -23,6 +24,7 @@ export const AuthProvider = ({ children }) => {
   const [needsMfaEnrollment, setNeedsMfaEnrollment] = useState(false);
   const [needsMfaChallenge, setNeedsMfaChallenge] = useState(false);
   const [mfaReady, setMfaReady] = useState(false);
+  const [isPasswordRecovery, setIsPasswordRecovery] = useState(false);
   const handleSessionGeneration = useRef(0);
 
   const applyMfaState = useCallback((next) => {
@@ -161,6 +163,12 @@ export const AuthProvider = ({ children }) => {
     const { data: { subscription } } = supabase.auth.onAuthStateChange(
       (event, nextSession) => {
         console.log('[AuthContext] Auth state change event:', event);
+        if (event === 'PASSWORD_RECOVERY') {
+          setIsPasswordRecovery(true);
+        }
+        if (event === 'SIGNED_OUT') {
+          setIsPasswordRecovery(false);
+        }
         // Defer so MFA/session APIs are not called inside the auth callback (supabase-js deadlock).
         setTimeout(() => {
           handleSession(nextSession);
@@ -219,6 +227,25 @@ export const AuthProvider = ({ children }) => {
     return { error };
   }, [toast]);
 
+  const requestAdminPasswordReset = useCallback(async (email) => {
+    const { error } = await supabase.auth.resetPasswordForEmail(email, {
+      redirectTo: getAdminPasswordResetUrl(),
+    });
+    return { error };
+  }, []);
+
+  const updatePassword = useCallback(async (password) => {
+    const recovering = isPasswordRecovery;
+    const { error } = await supabase.auth.updateUser({ password });
+    if (!error) {
+      if (recovering) {
+        await supabase.auth.signOut({ scope: 'others' });
+      }
+      setIsPasswordRecovery(false);
+    }
+    return { error };
+  }, [isPasswordRecovery]);
+
   const signOut = useCallback(async () => {
     console.log('[AuthContext] Sign out attempt');
 
@@ -236,6 +263,7 @@ export const AuthProvider = ({ children }) => {
       setIsAdmin(false);
       applyMfaState(emptyMfa);
       setMfaReady(true);
+      setIsPasswordRecovery(false);
     }
 
     return { error };
@@ -255,9 +283,12 @@ export const AuthProvider = ({ children }) => {
       const admin = latest?.user?.app_metadata?.is_admin === true || isAdmin;
       return refreshMfa(latest, admin);
     },
+    isPasswordRecovery,
     signUp,
     signIn,
     signOut,
+    requestAdminPasswordReset,
+    updatePassword,
   }), [
     user,
     session,
@@ -267,10 +298,13 @@ export const AuthProvider = ({ children }) => {
     needsMfaEnrollment,
     needsMfaChallenge,
     mfaReady,
+    isPasswordRecovery,
     refreshMfa,
     signUp,
     signIn,
     signOut,
+    requestAdminPasswordReset,
+    updatePassword,
   ]);
 
   console.log('[AuthContext] Current state:', {

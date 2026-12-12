@@ -1,4 +1,5 @@
 import { createClient } from '@supabase/supabase-js';
+import { adminAuthStorage } from '@/lib/adminSessionPolicy';
 
 const LOCAL_HOSTNAMES = new Set(['127.0.0.1', 'localhost', '::1', '[::1]']);
 
@@ -77,7 +78,17 @@ if (import.meta.env.DEV) {
   }
 }
 
-const customSupabaseClient = createClient(supabaseUrl, supabaseAnonKey);
+const authStorage = typeof window === 'undefined'
+  ? undefined
+  : adminAuthStorage(window.location.hostname, window);
+
+const customSupabaseClient = createClient(supabaseUrl, supabaseAnonKey, {
+  auth: {
+    persistSession: true,
+    autoRefreshToken: true,
+    ...(authStorage ? { storage: authStorage } : {}),
+  },
+});
 
 export default customSupabaseClient;
 

@@ -2,8 +2,9 @@
  * Decide which /admin-mfa UI to show.
  * A verified TOTP factor means enroll is done — AAL1 only needs a challenge.
  */
-export function decideAdminMfaView({ currentAal, verifiedTotpCount }) {
+export function decideAdminMfaView({ currentAal, verifiedTotpCount, isPasswordRecovery = false }) {
   const count = Number(verifiedTotpCount) || 0;
+  if (isPasswordRecovery && count > 0) return 'challenge';
   if (count > 0 && currentAal === 'aal2') return 'dashboard';
   if (count > 0) return 'challenge';
   return 'enroll';

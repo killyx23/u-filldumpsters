@@ -68,6 +68,13 @@ export function isCurrentAdminHost() {
   return readSiteOrigins().isAdminHost;
 }
 
+/** Recovery email must land on the staff host so the customer site never receives the session. */
+export function getAdminPasswordResetUrl() {
+  const sites = readSiteOrigins();
+  const origin = sites.adminOrigin || (typeof window !== 'undefined' ? window.location.origin : '');
+  return `${origin}/admin-reset-password`;
+}
+
 /** Where the staff dot sends this browser. Admin login stays on the staff address. */
 export function getStaffEntryUrl() {
   const sites = readSiteOrigins();

@@ -28,8 +28,9 @@ export function isAdminPath(pathname) {
   return (
     path === '/admin'
     || path.startsWith('/admin/')
-    || path === '/admin-login'
+    ||     path === '/admin-login'
     || path === '/admin-mfa'
+    || path === '/admin-reset-password'
   );
 }
 

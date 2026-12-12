@@ -23,6 +23,7 @@ test('local staff address keeps admin and sends customer pages home', () => {
     protocol: 'http:',
   });
   assert.equal(resolveCrossHostRedirect({ origins, pathname: '/admin-login' }), null);
+  assert.equal(resolveCrossHostRedirect({ origins, pathname: '/admin-reset-password' }), null);
   assert.equal(
     resolveCrossHostRedirect({ origins, pathname: '/customer-portal', search: '?token=abc' }),
     'http://localhost:3000/customer-portal?token=abc',
@@ -50,6 +51,10 @@ test('production customer and staff addresses stay paired', () => {
   assert.equal(
     resolveCrossHostRedirect({ origins: customer, pathname: '/admin' }),
     'https://admin.u-filldumpsters.com/admin',
+  );
+  assert.equal(
+    resolveCrossHostRedirect({ origins: customer, pathname: '/admin-reset-password' }),
+    'https://admin.u-filldumpsters.com/admin-reset-password',
   );
 
   const staff = resolveSiteOrigins({
