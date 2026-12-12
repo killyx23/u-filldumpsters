@@ -19,6 +19,7 @@ import { KeyFeatures } from '@/components/KeyFeatures';
 import { StepIndicator } from '@/components/StepIndicator';
 import { ErrorBoundary } from '@/components/ErrorBoundary';
 import { DiyEquipmentSelection } from '@/components/DiyEquipmentSelection';
+import { DiyEquipmentOverview } from '@/components/DiyEquipmentOverview';
 import {
   storePendingBooking,
   retrievePendingBooking,
@@ -94,6 +95,7 @@ function BookingJourney({ reorderData, onReorderApplied }) {
   const [highestStep, setHighestStep] = useState(restoredDraft?.highestStep || restoredDraft?.currentStep || 0);
   const [selectedPlan, setSelectedPlan] = useState(restoredDraft?.selectedPlan || null);
   const [showDiyEquipmentSelection, setShowDiyEquipmentSelection] = useState(restoredDraft?.showDiyEquipmentSelection === true);
+  const [showDiyEquipmentOverview, setShowDiyEquipmentOverview] = useState(restoredDraft?.showDiyEquipmentOverview === true);
   const [bookingData, setBookingData] = useState(restoredDraft?.bookingData || INITIAL_BOOKING_DATA);
   const [addonsData, setAddonsData] = useState(restoredDraft?.addonsData || INITIAL_ADDONS_DATA);
   const [basePrice, setBasePrice] = useState(restoredDraft?.basePrice || 0);
@@ -131,6 +133,7 @@ function BookingJourney({ reorderData, onReorderApplied }) {
     setHighestStep(0);
     setSelectedPlan(null);
     setShowDiyEquipmentSelection(false);
+    setShowDiyEquipmentOverview(false);
     setBookingData(INITIAL_BOOKING_DATA);
     setAddonsData(INITIAL_ADDONS_DATA);
     setBasePrice(0);
@@ -167,7 +170,7 @@ function BookingJourney({ reorderData, onReorderApplied }) {
       document.body.scrollTop = 0;
     });
     return () => cancelAnimationFrame(id);
-  }, [currentStep, showDiyEquipmentSelection]);
+  }, [currentStep, showDiyEquipmentSelection, showDiyEquipmentOverview]);
 
   const applyPendingBookingState = useCallback(async (pending, resumeStep) => {
     const hydratedPlan = await hydratePlanFromPending(pending);
@@ -214,6 +217,7 @@ function BookingJourney({ reorderData, onReorderApplied }) {
       currentStep,
       highestStep,
       showDiyEquipmentSelection,
+      showDiyEquipmentOverview,
       selectedPlan,
       addonsData,
       basePrice,
@@ -226,6 +230,7 @@ function BookingJourney({ reorderData, onReorderApplied }) {
     currentStep,
     highestStep,
     showDiyEquipmentSelection,
+    showDiyEquipmentOverview,
     selectedPlan,
     addonsData,
     basePrice,
@@ -379,11 +384,13 @@ function BookingJourney({ reorderData, onReorderApplied }) {
     if (isDiyHomepageService(plan?.id)) {
       setSelectedPlan(null);
       setShowDiyEquipmentSelection(true);
+      setShowDiyEquipmentOverview(false);
       setCurrentStep(0);
       window.scrollTo(0, 0);
       return;
     }
     setShowDiyEquipmentSelection(false);
+    setShowDiyEquipmentOverview(false);
     clearRememberedPaymentEquipmentHold();
     setSelectedPlan(plan);
     setCurrentStep(1);
@@ -407,8 +414,9 @@ function BookingJourney({ reorderData, onReorderApplied }) {
       }
       setSelectedPlan(data);
       setShowDiyEquipmentSelection(false);
+      setShowDiyEquipmentOverview(true);
       clearRememberedPaymentEquipmentHold();
-      setCurrentStep(1);
+      setCurrentStep(0);
       window.scrollTo(0, 0);
     } catch (err) {
       console.error('[BookingJourney] DIY machine select failed:', err);
@@ -422,8 +430,25 @@ function BookingJourney({ reorderData, onReorderApplied }) {
 
   const handleDiyEquipmentBack = () => {
     setShowDiyEquipmentSelection(false);
+    setShowDiyEquipmentOverview(false);
     setSelectedPlan(null);
     setCurrentStep(0);
+    window.scrollTo(0, 0);
+  };
+
+  const handleDiyOverviewBack = () => {
+    setShowDiyEquipmentOverview(false);
+    setShowDiyEquipmentSelection(true);
+    setSelectedPlan(null);
+    setCurrentStep(0);
+    window.scrollTo(0, 0);
+  };
+
+  const handleDiyOverviewContinue = () => {
+    if (!selectedPlan) return;
+    setShowDiyEquipmentOverview(false);
+    setShowDiyEquipmentSelection(false);
+    setCurrentStep(1);
     window.scrollTo(0, 0);
   };
 
@@ -757,8 +782,8 @@ function BookingJourney({ reorderData, onReorderApplied }) {
   const goBackOneStep = () => {
     if (currentStep === 1) {
       if (isDiyMachineService(selectedPlan?.id)) {
-        setShowDiyEquipmentSelection(true);
-        setSelectedPlan(null);
+        setShowDiyEquipmentOverview(true);
+        setShowDiyEquipmentSelection(false);
         setCurrentStep(0);
         window.scrollTo(0, 0);
         return;
@@ -795,6 +820,16 @@ function BookingJourney({ reorderData, onReorderApplied }) {
         <DiyEquipmentSelection
           onSelectMachine={handleDiyMachineSelect}
           onBack={handleDiyEquipmentBack}
+        />
+      );
+    }
+
+    if (showDiyEquipmentOverview && selectedPlan) {
+      return (
+        <DiyEquipmentOverview
+          serviceId={selectedPlan.id}
+          onContinue={handleDiyOverviewContinue}
+          onBack={handleDiyOverviewBack}
         />
       );
     }

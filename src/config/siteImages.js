@@ -20,6 +20,10 @@ export const siteImages = {
 
   diyHeavyEquipment: '/images/diy-heavy-equipment.png',
   miniExcavator: '/images/mini-excavator.png',
+  miniExcavatorOverview: '/images/mini-excavator-overview.png',
+  miniExcavatorOverviewAlt: '/images/mini-excavator-overview-2.png',
+  miniExcavatorOverviewJobs: '/images/mini-excavator-overview-3.png?v=2',
+  miniExcavatorSpecsChart: '/images/mini-excavator-specs-chart.png?v=2',
   miniTelescopingLoader: '/images/mini-telescoping-loader.png',
 
   gorillaCartGallery: [

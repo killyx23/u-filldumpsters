@@ -90,6 +90,7 @@ export function writeBookingDraft(draft) {
     currentStep: draft.currentStep,
     highestStep: draft.highestStep,
     showDiyEquipmentSelection: draft.showDiyEquipmentSelection === true,
+    showDiyEquipmentOverview: draft.showDiyEquipmentOverview === true,
     selectedPlan: draft.selectedPlan || null,
     addonsData: draft.addonsData || null,
     basePrice: draft.basePrice ?? 0,
