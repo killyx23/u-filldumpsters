@@ -1,11 +1,16 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
+  clearAdminPasswordResetReturn,
   decideAdminMfaView,
   getTotpFriendlyName,
   getTotpIssuer,
   isInvalidSessionError,
+  needsAuthenticatorBeforePasswordChange,
   parseJwtAal,
+  peekAdminPasswordResetReturn,
+  rememberAdminPasswordResetReturn,
+  resolveAdminMfaReturnPath,
   toQrImageSrc,
 } from './adminMfa.js';
 
@@ -30,6 +35,41 @@ test('password recovery with a verified TOTP cannot enroll or skip to the dashbo
     decideAdminMfaView({ currentAal: 'aal2', verifiedTotpCount: 1, isPasswordRecovery: true }),
     'challenge',
   );
+});
+
+test('password change waits for an authenticator only when the next level is aal2', () => {
+  assert.equal(
+    needsAuthenticatorBeforePasswordChange({ currentLevel: 'aal1', nextLevel: 'aal2' }),
+    true,
+  );
+  assert.equal(
+    needsAuthenticatorBeforePasswordChange({ currentLevel: 'aal2', nextLevel: 'aal2' }),
+    false,
+  );
+  assert.equal(
+    needsAuthenticatorBeforePasswordChange({ currentLevel: 'aal1', nextLevel: 'aal1' }),
+    false,
+  );
+  assert.equal(needsAuthenticatorBeforePasswordChange(null), false);
+});
+
+test('MFA return path survives a reload via session storage', () => {
+  const storage = new Map();
+  const sessionStorage = {
+    getItem: (key) => storage.get(key) ?? null,
+    setItem: (key, value) => storage.set(key, value),
+    removeItem: (key) => storage.delete(key),
+  };
+  assert.equal(resolveAdminMfaReturnPath(undefined, sessionStorage), '/admin/dashboard');
+  rememberAdminPasswordResetReturn(sessionStorage);
+  assert.equal(peekAdminPasswordResetReturn(sessionStorage), '/admin-reset-password');
+  assert.equal(resolveAdminMfaReturnPath(undefined, sessionStorage), '/admin-reset-password');
+  assert.equal(
+    resolveAdminMfaReturnPath('/admin-reset-password', sessionStorage),
+    '/admin-reset-password',
+  );
+  clearAdminPasswordResetReturn(sessionStorage);
+  assert.equal(resolveAdminMfaReturnPath(undefined, sessionStorage), '/admin/dashboard');
 });
 
 test('password recovery with no authenticator still enrolls', () => {

@@ -1,4 +1,8 @@
-/** AAL is a JWT claim, not a field on auth.getUser(). Decode after the token is verified. */
+/**
+ * AAL is a JWT claim, not a field on auth.getUser().
+ * Call getUser() with this same bearer token first. Decoding does not check the signature.
+ * getUser() is what proves Auth accepted the token.
+ */
 export function getJwtAal(accessToken: string): "aal1" | "aal2" {
   try {
     const segment = accessToken.split(".")[1];

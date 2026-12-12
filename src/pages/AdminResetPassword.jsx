@@ -3,6 +3,12 @@ import { useNavigate } from 'react-router-dom';
 import { motion } from 'framer-motion';
 import { Loader2, Shield, KeyRound } from 'lucide-react';
 import { useAuth } from '@/contexts/SupabaseAuthContext';
+import { supabase } from '@/lib/customSupabaseClient';
+import {
+  clearAdminPasswordResetReturn,
+  needsAuthenticatorBeforePasswordChange,
+  rememberAdminPasswordResetReturn,
+} from '@/lib/adminMfa';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -17,6 +23,9 @@ export const AdminResetPassword = () => {
   const [password, setPassword] = useState('');
   const [confirm, setConfirm] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [assurance, setAssurance] = useState('loading');
+  const [assuranceError, setAssuranceError] = useState('');
+  const [assuranceAttempt, setAssuranceAttempt] = useState(0);
   const navigate = useNavigate();
   const { toast } = useToast();
 
@@ -31,6 +40,46 @@ export const AdminResetPassword = () => {
       navigate('/admin-login', { replace: true });
     }
   }, [authLoading, user, navigate, toast]);
+
+  useEffect(() => {
+    if (authLoading || !user) return undefined;
+    let cancelled = false;
+    setAssurance('loading');
+    setAssuranceError('');
+
+    (async () => {
+      const { error: userError } = await supabase.auth.getUser();
+      if (cancelled) return;
+      if (userError) {
+        setAssurance('error');
+        setAssuranceError(userError.message || 'Could not check authenticator status.');
+        return;
+      }
+
+      const { data, error } = await supabase.auth.mfa.getAuthenticatorAssuranceLevel();
+      if (cancelled) return;
+      if (error || !data) {
+        setAssurance('error');
+        setAssuranceError(error?.message || 'Could not check authenticator status.');
+        return;
+      }
+
+      if (needsAuthenticatorBeforePasswordChange(data)) {
+        rememberAdminPasswordResetReturn();
+        navigate('/admin-mfa', {
+          replace: true,
+          state: { from: { pathname: '/admin-reset-password' } },
+        });
+        return;
+      }
+
+      setAssurance('ready');
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [authLoading, user, navigate, assuranceAttempt]);
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -62,6 +111,7 @@ export const AdminResetPassword = () => {
       return;
     }
 
+    clearAdminPasswordResetReturn();
     toast({
       title: 'Password updated',
       description: 'Sign in with your new password. Authenticator is still required.',
@@ -69,10 +119,28 @@ export const AdminResetPassword = () => {
     navigate('/admin-mfa', { replace: true });
   };
 
-  if (authLoading || !user) {
+  if (authLoading || !user || assurance === 'loading') {
     return (
       <div className="flex min-h-[calc(100vh-200px)] items-center justify-center">
         <Loader2 className="h-8 w-8 animate-spin text-yellow-400" />
+      </div>
+    );
+  }
+
+  if (assurance === 'error') {
+    return (
+      <div className="flex min-h-[calc(100vh-200px)] items-center justify-center px-4">
+        <div className="w-full max-w-md space-y-4 rounded-2xl border border-white/20 bg-white/10 p-8 text-center">
+          <p className="text-white">Could not check whether an authenticator code is required.</p>
+          <p className="text-sm text-blue-200">{assuranceError}</p>
+          <Button
+            type="button"
+            className="bg-yellow-500 text-black hover:bg-yellow-600"
+            onClick={() => setAssuranceAttempt((attempt) => attempt + 1)}
+          >
+            Try again
+          </Button>
+        </div>
       </div>
     );
   }

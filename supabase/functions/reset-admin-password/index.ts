@@ -1,8 +1,9 @@
 import { getCorsHeaders } from "./cors.ts";
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { isAdminWithMfa } from "../_shared/jwtAal.ts";
+import { sendEmail } from "../_shared/notify.ts";
 
-const ALLOWED_BODY_KEYS = new Set(["email"]);
+const ALLOWED_BODY_KEYS = new Set(["email", "clear_authenticator"]);
 
 function jsonResponse(
   body: Record<string, unknown>,
@@ -25,11 +26,27 @@ function isValidEmail(email: string): boolean {
 
 const RECOVERY_TTL_SECONDS = 900;
 
+function isLocalSupabase(): boolean {
+  const url = (Deno.env.get("SUPABASE_URL") || "").toLowerCase();
+  return (
+    url.includes("localhost") ||
+    url.includes("127.0.0.1") ||
+    url.includes("kong:") ||
+    url.includes("host.docker.internal")
+  );
+}
+
 function recoveryRedirectUrl(): string {
   const explicit = Deno.env.get("ADMIN_PASSWORD_RESET_URL")?.trim();
   if (explicit) return explicit;
   const site = (Deno.env.get("SITE_URL") || "").toLowerCase();
-  if (site.includes("localhost") || site.includes("127.0.0.1")) {
+  // Local edge runtime often has no SITE_URL; SUPABASE_URL is http://kong:8000.
+  // Never send a local recovery session to the production admin host.
+  if (
+    site.includes("localhost") ||
+    site.includes("127.0.0.1") ||
+    isLocalSupabase()
+  ) {
     return "http://admin.localhost:3000/admin-reset-password";
   }
   return "https://admin.u-filldumpsters.com/admin-reset-password";
@@ -121,8 +138,12 @@ Deno.serve(async (req) => {
       return jsonResponse({ error: "Invalid email address" }, 400, corsHeaders);
     }
 
-    const callerEmail = caller.email ? normalizeEmail(caller.email) : null;
-    if (callerEmail && email === callerEmail) {
+    const supabaseAdmin = createClient(supabaseUrl, serviceRoleKey);
+    const existingUser = await findAuthUserByEmail(supabaseAdmin, email);
+    if (!existingUser || existingUser.app_metadata?.is_admin !== true) {
+      return jsonResponse({ error: "No admin account found for that email" }, 404, corsHeaders);
+    }
+    if (existingUser.id === caller.id) {
       return jsonResponse(
         { error: "Use Change password in Settings for your own account" },
         403,
@@ -130,32 +151,70 @@ Deno.serve(async (req) => {
       );
     }
 
-    const supabaseAdmin = createClient(supabaseUrl, serviceRoleKey);
-    const existingUser = await findAuthUserByEmail(supabaseAdmin, email);
-    if (!existingUser || existingUser.app_metadata?.is_admin !== true) {
-      return jsonResponse({ error: "No admin account found for that email" }, 404, corsHeaders);
+    const clearAuthenticator = body.clear_authenticator === true;
+    const adminHeaders = {
+      apikey: serviceRoleKey,
+      Authorization: `Bearer ${serviceRoleKey}`,
+    };
+    let factorsRemoved = 0;
+    if (clearAuthenticator) {
+      const listed = await fetch(`${supabaseUrl}/auth/v1/admin/users/${existingUser.id}/factors`, {
+        headers: adminHeaders,
+      });
+      if (!listed.ok) throw new Error(`Could not list authenticators (${listed.status})`);
+      const listedBody = await listed.json();
+      const factors = Array.isArray(listedBody) ? listedBody : listedBody?.factors ?? [];
+      for (const factor of factors) {
+        const removed = await fetch(
+          `${supabaseUrl}/auth/v1/admin/users/${existingUser.id}/factors/${factor.id}`,
+          { method: "DELETE", headers: adminHeaders },
+        );
+        if (!removed.ok) throw new Error(`Could not remove authenticator (${removed.status})`);
+        factorsRemoved += 1;
+      }
     }
 
-    const redirectTo = recoveryRedirectUrl();
-    const { data, error } = await supabaseAdmin.auth.admin.generateLink({
-      type: "recovery",
-      email: existingUser.email ?? email,
-      options: { redirectTo },
+    const { error: revokeError } = await supabaseAdmin.rpc("revoke_user_sessions", {
+      target: existingUser.id,
     });
-    if (error) throw error;
+    if (revokeError) throw revokeError;
 
-    const recoveryLink = data?.properties?.action_link;
-    if (!recoveryLink) {
-      return jsonResponse({ error: "Could not create a recovery link" }, 500, corsHeaders);
+    const redirectTo = recoveryRedirectUrl();
+    const mailer = createClient(supabaseUrl, anonKey);
+    const { error: mailError } = await mailer.auth.resetPasswordForEmail(existingUser.email ?? email, {
+      redirectTo,
+    });
+    if (mailError) throw mailError;
+
+    const notice = await sendEmail(
+      existingUser.email ?? email,
+      clearAuthenticator
+        ? "Your admin authenticator was removed"
+        : "An admin password reset was requested",
+      clearAuthenticator
+        ? `<p>Another administrator removed the authenticator on this account and signed out every session.</p><p>A separate email contains a 15-minute link to set a new password. After that, enroll an authenticator before using the dashboard.</p><p>If you did not expect this, contact the other administrators immediately.</p>`
+        : `<p>Another administrator requested a password reset for this account and signed out every session.</p><p>A separate email contains a 15-minute link to set a new password. Your authenticator is still required.</p>`,
+    );
+
+    const { error: auditError } = await supabaseAdmin.from("admin_security_events").insert({
+      action: clearAuthenticator ? "clear_authenticator_and_reset" : "password_reset_email",
+      actor_id: caller.id,
+      target_id: existingUser.id,
+      target_email: existingUser.email ?? email,
+      factors_removed: factorsRemoved,
+      notice_emailed: notice.success,
+    });
+    if (auditError) {
+      console.error("[reset-admin-password] audit insert failed", auditError.message);
     }
 
     return jsonResponse(
       {
-        message: "Admin recovery link created.",
+        message: "Recovery email sent to that admin. The link is not shown here.",
         email,
-        recovery_link: recoveryLink,
+        clear_authenticator: clearAuthenticator,
+        factors_removed: factorsRemoved,
         expires_in_seconds: RECOVERY_TTL_SECONDS,
-        user: { id: existingUser.id, email: existingUser.email },
       },
       200,
       corsHeaders,

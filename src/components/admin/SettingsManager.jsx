@@ -25,7 +25,7 @@ export const SettingsManager = () => {
   const [savingPassword, setSavingPassword] = useState(false);
   const [resetAdminEmail, setResetAdminEmail] = useState('');
   const [resettingAdmin, setResettingAdmin] = useState(false);
-  const [lastResetLink, setLastResetLink] = useState(null);
+  const [clearAuthenticator, setClearAuthenticator] = useState(false);
 
   useEffect(() => {
     fetchSettings();
@@ -174,10 +174,9 @@ export const SettingsManager = () => {
     if (!email) return;
 
     setResettingAdmin(true);
-    setLastResetLink(null);
     try {
       const { data, error } = await supabase.functions.invoke('reset-admin-password', {
-        body: { email },
+        body: { email, clear_authenticator: clearAuthenticator },
       });
       if (error) {
         let message = error.message;
@@ -190,13 +189,15 @@ export const SettingsManager = () => {
         throw new Error(message);
       }
       if (data?.error) throw new Error(data.error);
-      if (!data?.recovery_link) throw new Error('No recovery link was returned');
-      setLastResetLink(data.recovery_link);
+      if (data?.recovery_link) throw new Error('The recovery link must be emailed, not shown');
       toast({
-        title: 'Recovery link created',
-        description: `Link for ${data.email} expires in 15 minutes. Their authenticator is still required.`,
+        title: 'Recovery email sent',
+        description: clearAuthenticator
+          ? `A 15-minute reset link was emailed to ${data.email}. Their authenticator was removed and their sessions were signed out.`
+          : `A 15-minute reset link was emailed to ${data.email}. Their authenticator is still required.`,
       });
       setResetAdminEmail('');
+      setClearAuthenticator(false);
     } catch (error) {
       toast({
         title: 'Could not reset admin password',
@@ -390,7 +391,7 @@ export const SettingsManager = () => {
             Reset another admin password
           </h2>
           <p className="text-sm text-gray-400 mb-4">
-            Creates a one-time recovery link that expires in 15 minutes. It does not set a password and does not skip the authenticator. Use Forgot password on /admin-login if you are locked out of your own account.
+            Emails a one-time recovery link that expires in 15 minutes. The link is not shown here. Use Forgot password on /admin-login if you are locked out of your own account. Check “Lost phone” only when you are with the other admin and their authenticator is gone.
           </p>
           <form onSubmit={handleResetOtherAdmin} className="space-y-4 max-w-xl">
             <div>
@@ -405,27 +406,25 @@ export const SettingsManager = () => {
                 disabled={resettingAdmin}
               />
             </div>
+            <label className="flex items-start gap-2 text-sm text-gray-300">
+              <input
+                type="checkbox"
+                className="mt-1"
+                checked={clearAuthenticator}
+                onChange={(e) => setClearAuthenticator(e.target.checked)}
+                disabled={resettingAdmin}
+              />
+              <span>Lost phone: remove their authenticator, sign out their sessions, then email the reset link.</span>
+            </label>
             <Button
               type="submit"
               disabled={resettingAdmin || !resetAdminEmail.trim()}
               className="bg-yellow-500 hover:bg-yellow-600 text-black font-semibold"
             >
               {resettingAdmin ? <Loader2 className="h-4 w-4 animate-spin mr-2" /> : <Key className="h-4 w-4 mr-2" />}
-              Reset password
+              Email reset link
             </Button>
           </form>
-          {lastResetLink && (
-            <div className="mt-4 p-4 rounded-md bg-gray-900 border border-yellow-500/40">
-              <p className="text-sm text-yellow-200 font-medium mb-2">Recovery link (expires in 15 minutes)</p>
-              <div className="flex items-center gap-2">
-                <code className="flex-1 text-sm text-white break-all font-mono">{lastResetLink}</code>
-                <Button type="button" variant="outline" size="sm" onClick={() => copyTempPassword(lastResetLink)} className="shrink-0 border-gray-600">
-                  <Copy className="h-4 w-4 mr-1" />
-                  Copy
-                </Button>
-              </div>
-            </div>
-          )}
         </div>
       )}
     </div>

@@ -5,6 +5,7 @@
  */
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.45.4";
 import { getCorsHeaders } from "../_shared/cors.ts";
+import { isAdminWithMfa } from "../_shared/jwtAal.ts";
 import { sendEmail, sendSms } from "../_shared/notify.ts";
 import { resolvePublicSiteUrl } from "../_shared/normalizeSiteUrl.ts";
 import { buildCustomerPortalUrl } from "../_shared/portalLink.ts";
@@ -57,7 +58,8 @@ Deno.serve(async (req) => {
     const claimId = Number(body.claimId) || null;
     const noteId = Number(body.noteId) || null;
     const admin = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY);
-    const isAdmin = userData.user.app_metadata?.is_admin === true;
+    const token = authHeader.replace(/^Bearer\s+/i, "").trim();
+    const isAdmin = isAdminWithMfa(userData.user, token);
 
     let claim = null;
     if (claimId) {

@@ -2,6 +2,33 @@
  * Decide which /admin-mfa UI to show.
  * A verified TOTP factor means enroll is done — AAL1 only needs a challenge.
  */
+export const ADMIN_PASSWORD_RESET_PATH = '/admin-reset-password';
+const PASSWORD_RESET_RETURN_KEY = 'ufill.adminPasswordResetPending';
+
+/** True when Auth will reject a password change until the authenticator code is entered. */
+export function needsAuthenticatorBeforePasswordChange(levels) {
+  return levels?.currentLevel === 'aal1' && levels?.nextLevel === 'aal2';
+}
+
+export function rememberAdminPasswordResetReturn(storage = globalThis.sessionStorage) {
+  storage?.setItem(PASSWORD_RESET_RETURN_KEY, '1');
+}
+
+export function peekAdminPasswordResetReturn(storage = globalThis.sessionStorage) {
+  return storage?.getItem(PASSWORD_RESET_RETURN_KEY) === '1'
+    ? ADMIN_PASSWORD_RESET_PATH
+    : null;
+}
+
+export function clearAdminPasswordResetReturn(storage = globalThis.sessionStorage) {
+  storage?.removeItem(PASSWORD_RESET_RETURN_KEY);
+}
+
+/** Prefer the in-memory route state, then the value that survives a reload. */
+export function resolveAdminMfaReturnPath(statePath, storage = globalThis.sessionStorage) {
+  return statePath || peekAdminPasswordResetReturn(storage) || '/admin/dashboard';
+}
+
 export function decideAdminMfaView({ currentAal, verifiedTotpCount, isPasswordRecovery = false }) {
   const count = Number(verifiedTotpCount) || 0;
   if (isPasswordRecovery && count > 0) return 'challenge';

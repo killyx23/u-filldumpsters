@@ -10,7 +10,9 @@ import { InputOTP, InputOTPGroup, InputOTPSlot } from '@/components/ui/input-otp
 import { useToast } from '@/components/ui/use-toast';
 import {
   challengeAndVerifyTotp,
+  clearAdminPasswordResetReturn,
   decideAdminMfaView,
+  resolveAdminMfaReturnPath,
   getVerifiedTotpFactors,
   toQrImageSrc,
   getTotpFriendlyName,
@@ -377,7 +379,7 @@ export const AdminMfaPage = () => {
   const navigate = useNavigate();
   const location = useLocation();
   const [forceChallenge, setForceChallenge] = useState(false);
-  const from = location.state?.from?.pathname || '/admin/dashboard';
+  const from = resolveAdminMfaReturnPath(location.state?.from?.pathname);
   const switchToChallenge = useCallback(() => setForceChallenge(true), []);
 
   const continueToAdmin = async () => {
@@ -457,7 +459,10 @@ export const AdminMfaPage = () => {
           type="button"
           variant="ghost"
           className="w-full text-blue-200 hover:text-white hover:bg-white/10"
-          onClick={() => signOut()}
+          onClick={() => {
+            clearAdminPasswordResetReturn();
+            signOut();
+          }}
         >
           <LogOut className="mr-2 h-4 w-4" />
           Sign out

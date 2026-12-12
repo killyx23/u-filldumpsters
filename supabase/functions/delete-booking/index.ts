@@ -1,5 +1,6 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { getCorsHeaders } from './cors.ts';
+import { isAdminWithMfa } from '../_shared/jwtAal.ts';
 
 const ADMIN_DELETE_PASSWORD = Deno.env.get('ADMIN_DELETE_PASSWORD');
 
@@ -57,8 +58,8 @@ async function requireAdminCaller(req, corsHeaders) {
   if (authError || !user) {
     return { error: jsonError(corsHeaders, 'Unauthorized. Please sign in again.', 401) };
   }
-  if (user.app_metadata?.is_admin !== true) {
-    return { error: jsonError(corsHeaders, 'Admin access required.', 403) };
+  if (!isAdminWithMfa(user, token)) {
+    return { error: jsonError(corsHeaders, 'Admin access and an authenticator code are required.', 403) };
   }
 
   return { user, token };
