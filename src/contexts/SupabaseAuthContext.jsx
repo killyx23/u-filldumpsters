@@ -51,34 +51,14 @@ export const AuthProvider = ({ children }) => {
       return false;
     }
 
-    if (currentUser.app_metadata?.is_admin === true) {
+    const isAppMetadataAdmin = currentUser.app_metadata?.is_admin === true;
+    if (isAppMetadataAdmin) {
       console.log('[AuthContext] Admin status confirmed via app_metadata:', currentUser.email);
-      setIsAdmin(true);
-      return true;
+    } else {
+      console.log('[AuthContext] User is NOT an admin:', currentUser.email);
     }
-
-    // Fallback: Check user_roles table
-    console.log('[AuthContext] Checking user_roles table for admin role...');
-    try {
-      const { data, error } = await supabase
-        .from('user_roles')
-        .select('role')
-        .eq('user_id', currentUser.id)
-        .eq('role', 'admin')
-        .maybeSingle();
-
-      if (!error && data) {
-        console.log('[AuthContext] Admin status confirmed via user_roles table:', currentUser.email);
-        setIsAdmin(true);
-        return true;
-      }
-    } catch (err) {
-      console.error('[AuthContext] Error checking user_roles:', err);
-    }
-
-    console.log('[AuthContext] User is NOT an admin:', currentUser.email);
-    setIsAdmin(false);
-    return false;
+    setIsAdmin(isAppMetadataAdmin);
+    return isAppMetadataAdmin;
   }, []);
 
   const refreshMfa = useCallback(async (activeSession, adminFlag) => {
@@ -280,7 +260,7 @@ export const AuthProvider = ({ children }) => {
     mfaReady,
     refreshMfa: async () => {
       const { data: { session: latest } } = await supabase.auth.getSession();
-      const admin = latest?.user?.app_metadata?.is_admin === true || isAdmin;
+      const admin = latest?.user?.app_metadata?.is_admin === true;
       return refreshMfa(latest, admin);
     },
     isPasswordRecovery,

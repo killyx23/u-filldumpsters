@@ -52,25 +52,62 @@ function recoveryRedirectUrl(): string {
   return "https://admin.u-filldumpsters.com/admin-reset-password";
 }
 
+async function listAllUsers(supabaseAdmin: ReturnType<typeof createClient>) {
+  const perPage = 1000;
+  const users: Array<{
+    id: string;
+    email?: string;
+    app_metadata?: { is_admin?: boolean };
+  }> = [];
+  let page = 1;
+  while (true) {
+    const { data, error } = await supabaseAdmin.auth.admin.listUsers({ page, perPage });
+    if (error) throw error;
+    const batch = data?.users ?? [];
+    users.push(...batch);
+    if (batch.length < perPage) return users;
+    page += 1;
+  }
+}
+
 async function findAuthUserByEmail(
   supabaseAdmin: ReturnType<typeof createClient>,
   email: string,
 ) {
-  const perPage = 1000;
-  let page = 1;
+  const users = await listAllUsers(supabaseAdmin);
+  return users.find((user) => user.email && normalizeEmail(user.email) === email) ?? null;
+}
 
-  while (true) {
-    const { data, error } = await supabaseAdmin.auth.admin.listUsers({ page, perPage });
-    if (error) throw error;
-
-    const users = data?.users ?? [];
-    const match = users.find(
-      (user) => user.email && normalizeEmail(user.email) === email,
-    );
-    if (match) return match;
-    if (users.length < perPage) return null;
-    page += 1;
+async function notifyOtherAdmins(
+  supabaseAdmin: ReturnType<typeof createClient>,
+  opts: {
+    actorId: string;
+    actorEmail: string | null;
+    targetId: string;
+    targetEmail: string;
+    clearAuthenticator: boolean;
+  },
+) {
+  const users = await listAllUsers(supabaseAdmin);
+  const others = users.filter(
+    (user) =>
+      user.app_metadata?.is_admin === true &&
+      user.id !== opts.actorId &&
+      user.id !== opts.targetId &&
+      user.email,
+  );
+  const subject = opts.clearAuthenticator
+    ? "Admin authenticator removed"
+    : "Admin password reset requested";
+  const html = opts.clearAuthenticator
+    ? `<p>${opts.actorEmail || "Another administrator"} removed the authenticator for ${opts.targetEmail} and signed out that account.</p><p>If you did not expect this, check with the other administrators immediately.</p>`
+    : `<p>${opts.actorEmail || "Another administrator"} requested a password reset for ${opts.targetEmail} and signed out that account.</p>`;
+  let emailed = 0;
+  for (const admin of others) {
+    const result = await sendEmail(admin.email as string, subject, html);
+    if (result.success) emailed += 1;
   }
+  return { recipients: others.length, emailed };
 }
 
 Deno.serve(async (req) => {
@@ -152,6 +189,23 @@ Deno.serve(async (req) => {
     }
 
     const clearAuthenticator = body.clear_authenticator === true;
+    const action = clearAuthenticator ? "clear_authenticator_and_reset" : "password_reset_email";
+    const { data: auditRow, error: auditError } = await supabaseAdmin
+      .from("admin_security_events")
+      .insert({
+        action,
+        actor_id: caller.id,
+        target_id: existingUser.id,
+        target_email: existingUser.email ?? email,
+        factors_removed: 0,
+        notice_emailed: false,
+      })
+      .select("id")
+      .single();
+    if (auditError || !auditRow?.id) {
+      throw new Error(auditError?.message || "Could not write the admin security audit row");
+    }
+
     const adminHeaders = {
       apikey: serviceRoleKey,
       Authorization: `Bearer ${serviceRoleKey}`,
@@ -195,17 +249,23 @@ Deno.serve(async (req) => {
         ? `<p>Another administrator removed the authenticator on this account and signed out every session.</p><p>A separate email contains a 15-minute link to set a new password. After that, enroll an authenticator before using the dashboard.</p><p>If you did not expect this, contact the other administrators immediately.</p>`
         : `<p>Another administrator requested a password reset for this account and signed out every session.</p><p>A separate email contains a 15-minute link to set a new password. Your authenticator is still required.</p>`,
     );
-
-    const { error: auditError } = await supabaseAdmin.from("admin_security_events").insert({
-      action: clearAuthenticator ? "clear_authenticator_and_reset" : "password_reset_email",
-      actor_id: caller.id,
-      target_id: existingUser.id,
-      target_email: existingUser.email ?? email,
-      factors_removed: factorsRemoved,
-      notice_emailed: notice.success,
+    const staff = await notifyOtherAdmins(supabaseAdmin, {
+      actorId: caller.id,
+      actorEmail: caller.email ? normalizeEmail(caller.email) : null,
+      targetId: existingUser.id,
+      targetEmail: existingUser.email ?? email,
+      clearAuthenticator,
     });
-    if (auditError) {
-      console.error("[reset-admin-password] audit insert failed", auditError.message);
+
+    const { error: auditUpdateError } = await supabaseAdmin
+      .from("admin_security_events")
+      .update({
+        factors_removed: factorsRemoved,
+        notice_emailed: notice.success,
+      })
+      .eq("id", auditRow.id);
+    if (auditUpdateError) {
+      throw new Error(`Action completed but audit update failed: ${auditUpdateError.message}`);
     }
 
     return jsonResponse(
@@ -214,6 +274,7 @@ Deno.serve(async (req) => {
         email,
         clear_authenticator: clearAuthenticator,
         factors_removed: factorsRemoved,
+        staff_notified: staff.emailed,
         expires_in_seconds: RECOVERY_TTL_SECONDS,
       },
       200,

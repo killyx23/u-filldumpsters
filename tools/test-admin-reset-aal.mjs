@@ -120,6 +120,25 @@ function assuranceFromTokenAndUser(accessToken, user) {
   };
 }
 
+async function invokeFunction(url, anonKey, accessToken, name, body) {
+  const response = await fetch(`${url}/functions/v1/${name}`, {
+    method: 'POST',
+    headers: {
+      apikey: anonKey,
+      Authorization: `Bearer ${accessToken}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify(body),
+  });
+  let parsed = {};
+  try {
+    parsed = await response.json();
+  } catch {
+    parsed = {};
+  }
+  return { status: response.status, body: parsed, error: parsed.error || '' };
+}
+
 async function updatePassword(url, anonKey, accessToken, password) {
   const response = await fetch(`${url}/auth/v1/user`, {
     method: 'PUT',
@@ -215,6 +234,30 @@ async function main() {
     assert(rejected.status === 401, `enrolled AAL1 password update status ${rejected.status}`);
     assert(String(rejected.code).includes('insufficient_aal'), `expected insufficient_aal, got ${rejected.code}`);
 
+    step = 'AAL1 function gates';
+    const aal1Reset = await invokeFunction(url, anonKey, enrolledSession.accessToken, 'reset-admin-password', {
+      email: plainEmail,
+    });
+    assert(
+      aal1Reset.status === 403,
+      `AAL1 reset-admin-password status ${aal1Reset.status} ${aal1Reset.error}`,
+    );
+    const aal1LostPhone = await invokeFunction(url, anonKey, enrolledSession.accessToken, 'reset-admin-password', {
+      email: plainEmail,
+      clear_authenticator: true,
+    });
+    assert(
+      aal1LostPhone.status === 403,
+      `AAL1 lost-phone reset-admin-password status ${aal1LostPhone.status} ${aal1LostPhone.error}`,
+    );
+    const aal1Create = await invokeFunction(url, anonKey, enrolledSession.accessToken, 'create-admin', {
+      email: `aal-invite-${stamp}@example.com`,
+    });
+    assert(
+      aal1Create.status === 403,
+      `AAL1 create-admin status ${aal1Create.status} ${aal1Create.error}`,
+    );
+
     const recoveryFactorId = (beforeUser.body.factors || []).find((factor) => factor.status === 'verified')?.id;
     assert(recoveryFactorId, 'enrolled admin has no verified factor after recovery');
     const recoveryChallenge = await authJson(
@@ -267,6 +310,7 @@ async function main() {
     assert(plainUpdate.status === 200, `plain password update status ${plainUpdate.status} ${plainUpdate.code}`);
     const plainFactors = await authJson(url, anonKey, plainSession.accessToken, 'GET', '/factors');
     const verifiedTotpCount = (plainFactors.body?.totp ?? []).filter((factor) => factor.status === 'verified').length;
+    assert(verifiedTotpCount === 0, `unenrolled admin still has ${verifiedTotpCount} verified factor(s)`);
     assert(
       decideAdminMfaView({
         currentAal: 'aal1',
@@ -274,6 +318,26 @@ async function main() {
         isPasswordRecovery: true,
       }) === 'enroll',
       `unenrolled reset should enroll next, count ${verifiedTotpCount}`,
+    );
+
+    const aal1TableWrite = await fetch(`${url}/rest/v1/yards`, {
+      method: 'POST',
+      headers: {
+        apikey: anonKey,
+        Authorization: `Bearer ${plainSession.accessToken}`,
+        'Content-Type': 'application/json',
+        Prefer: 'return=minimal',
+      },
+      body: JSON.stringify({
+        name: `aal1-reject-${stamp}`,
+        lat: 0,
+        lon: 0,
+        radius_meters: 50,
+      }),
+    });
+    assert(
+      aal1TableWrite.status === 401 || aal1TableWrite.status === 403,
+      `AAL1 yards insert should be rejected, got ${aal1TableWrite.status}`,
     );
 
     const aal1AdminCheck = await fetch(`${url}/rest/v1/rpc/is_admin`, {
@@ -321,7 +385,10 @@ async function main() {
 
     console.log('enrolled admin: code required, then password saved');
     console.log('admin without authenticator: password saved, next step is enrollment');
-    console.log('AAL1 admin query rejected by is_admin(); AAL2 accepted');
+    console.log(`AAL1 reset-admin-password rejected: ${aal1Reset.status}`);
+    console.log(`AAL1 lost-phone rejected: ${aal1LostPhone.status}`);
+    console.log(`AAL1 create-admin rejected: ${aal1Create.status}`);
+    console.log(`AAL1 yards insert rejected: ${aal1TableWrite.status}; is_admin()=${aal1Admin}`);
     console.log('settings reset emails the link and does not return it');
   } catch (error) {
     error.step = step;

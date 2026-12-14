@@ -25,7 +25,7 @@ curl -X PUT "https://<project-ref>.supabase.co/auth/v1/admin/users/<USER_ID>" \
 - Locked out: on `/admin-login`, enter the admin email and choose **Forgot password**. The recovery email opens `/admin-reset-password` on the staff host.
 - Signed in: **Settings → Change my password**.
 - Another admin: **Settings → Reset another admin password**. An admin who has already entered an authenticator code can email a 15-minute recovery link. The link is sent only to that admin and is not shown on screen. Their other sessions are signed out. Their authenticator stays in place unless **Lost phone** is checked.
-- Lost phone: check **Lost phone** while you are with that admin. This removes their authenticator, signs out their sessions, and emails the reset link. After they set a password they must enroll an authenticator again. Keep a second authenticator enrolled, and keep at least two admins enrolled, so one lost phone does not lock the company out. The Supabase Dashboard remains the break-glass path.
+- Lost phone: check **Lost phone** while you are with that admin. This removes their authenticator, signs out their sessions, and emails the reset link. After they set a password they must enroll an authenticator again. The locked-out admin is emailed, and every other admin (except the helper) is emailed that the authenticator was removed. Keep a second authenticator enrolled, and keep at least two admins enrolled, so one lost phone does not lock the company out. The Supabase Dashboard remains the break-glass path.
 
 ## Additional admins
 
@@ -118,7 +118,8 @@ Optional Vercel env (frontend only): `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KE
 
 ## Security notes
 
-- Admin flag is read from `app_metadata.is_admin` only (not `user_metadata`)
-- `public.is_admin()` also requires the session authenticator level `aal2`
-- List admins who still need an authenticator with `node tools/list-unenrolled-admins.mjs` and enroll them in person. Do not enroll them through a recovery link.
+- Admin flag is read from `app_metadata.is_admin` only (not `user_metadata` or `user_roles`)
+- Before deploy, run `node tools/audit-admin-source-drift.mjs` and `node tools/audit-admin-source-drift.mjs --hosted`. Anyone with `user_roles` admin only must get `app_metadata.is_admin` in Supabase Dashboard first.
+- `public.is_admin()` also requires the session authenticator level `aal2`. Prove it with `node tools/test-admin-reset-aal.mjs` (local).
+- List admins who still need an authenticator with `node tools/list-unenrolled-admins.mjs` and `node tools/list-unenrolled-admins.mjs --hosted`. Enroll them in person. Do not enroll them through a recovery link. Keep at least two enrolled admins on hosted.
 - Apply migrations `20260526120000_is_admin_use_app_metadata.sql`, `20260823023402_admin_mfa_require_aal2.sql`, and `20261212160000_admin_security_events.sql` if they are not already on the hosted database
